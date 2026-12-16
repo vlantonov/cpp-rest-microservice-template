@@ -65,7 +65,7 @@ cpp-rest-microservice-template/
 ├── CMakeLists.txt              # Root CMake; sets CXX_STANDARD 20, add_subdirectory chain
 ├── CMakePresets.json           # Defines debug / release / coverage / sanitizer presets
 ├── conanfile.py                # Conan 2 recipe; pinned deps, CMakeDeps + CMakeToolchain
-├── Dockerfile                  # Multi-stage: builder → runtime (ubuntu:24.04)
+├── Dockerfile                  # Multi-stage: builder → runtime (ubuntu:26.04)
 ├── deploy/
 │   └── k8s/
 │       └── manifest.yaml       # Deployment + Service; IMAGE_TAG placeholder for CI substitution
@@ -104,7 +104,7 @@ cpp-rest-microservice-template/
 │   │   │   ├── PrometheusMetrics.hpp  # IMetrics adapter; owns prometheus-cpp Registry
 │   │   │   └── PrometheusMetrics.cpp
 │   │   └── tracing/
-│   │       ├── OtelTracer.hpp   # ITracer adapter; configures OTLP/gRPC or no-op exporter
+│   │       ├── OtelTracer.hpp   # ITracer adapter; configures OTLP/HTTP or no-op exporter
 │   │       └── OtelTracer.cpp
 │   └── application/
 │       ├── CMakeLists.txt       # microservice_app executable
@@ -296,12 +296,10 @@ microservice_app  (executable)
 microservice_infra  (STATIC)
     │
     ├── PUBLIC   microservice_domain       ← exposes domain headers transitively
-    ├── PRIVATE  drogon::drogon
+    ├── PRIVATE  Drogon::Drogon
     ├── PRIVATE  spdlog::spdlog
-    ├── PRIVATE  opentelemetry-cpp::opentelemetry_api
-    ├── PRIVATE  opentelemetry-cpp::opentelemetry_sdk
-    ├── PRIVATE  opentelemetry-cpp::opentelemetry_exporter_otlp_grpc
-    └── PRIVATE  prometheus-cpp::core
+    ├── PUBLIC   opentelemetry-cpp::opentelemetry-cpp
+    └── PUBLIC   prometheus-cpp::core
 
 microservice_domain  (STATIC)
     │
@@ -362,17 +360,17 @@ from conan.tools.cmake import CMakeDeps, CMakeToolchain
 
 class MicroserviceTemplate(ConanFile):
     name = "cpp-rest-microservice-template"
-    version = "1.0.0"
+    version = "0.1.6"
     settings = "os", "compiler", "build_type", "arch"
-    generators = "CMakeDeps", "CMakeToolchain"
 
     def requirements(self):
-        self.requires("drogon/1.9.6")           # MIT
+        self.requires("drogon/1.9.5")            # MIT
         self.requires("spdlog/1.14.1")           # MIT
         self.requires("opentelemetry-cpp/1.16.1") # Apache-2.0
         self.requires("prometheus-cpp/1.2.4")    # MIT
         self.requires("catch2/3.7.1")            # BSL-1.0
         self.requires("fakeit/2.4.1")            # MIT
+        self.requires("util-linux-libuuid/2.41.2", override=True)
 
     def configure(self):
         # Drogon: disable ORM and data-store adapters not needed in this scaffold
@@ -382,9 +380,9 @@ class MicroserviceTemplate(ConanFile):
         self.options["drogon"].with_postgresql = False
         self.options["drogon"].with_mysql      = False
 
-        # opentelemetry-cpp: enable only the OTLP/gRPC exporter
-        self.options["opentelemetry-cpp"].with_otlp_grpc = True
-        self.options["opentelemetry-cpp"].with_otlp_http = False
+        # opentelemetry-cpp: enable only the OTLP/HTTP exporter
+        self.options["opentelemetry-cpp"].with_otlp_http = True
+        self.options["opentelemetry-cpp"].with_otlp_grpc = False
 
         # prometheus-cpp: link core only; MetricsController serves the text via Drogon
         # (avoids port conflict between prometheus-cpp's built-in HTTP server and Drogon)
@@ -396,12 +394,13 @@ class MicroserviceTemplate(ConanFile):
 
 | Package | ConanCenter ID | License | Notes |
 |---|---|---|---|
-| Drogon | `drogon/1.9.6` | MIT | Pulls trantor, jsoncpp transitively |
+| Drogon | `drogon/1.9.5` | MIT | Pulls trantor, jsoncpp transitively |
 | spdlog | `spdlog/1.14.1` | MIT | Compiled mode preferred for faster builds |
-| opentelemetry-cpp | `opentelemetry-cpp/1.16.1` | Apache-2.0 | Pulls grpc + protobuf; cache Conan pkgs in CI |
+| opentelemetry-cpp | `opentelemetry-cpp/1.16.1` | Apache-2.0 | OTLP HTTP exporter enabled; OTLP gRPC disabled |
 | prometheus-cpp | `prometheus-cpp/1.2.4` | MIT | `core` only (see OQ-01) |
 | Catch2 | `catch2/3.7.1` | BSL-1.0 | Use `Catch2::Catch2WithMain` CMake target |
 | FakeIt | `fakeit/2.4.1` | MIT | Header-only; include `fakeit.hpp` (2.4.x single amalgamated header, auto-detects Catch2) |
+| util-linux-libuuid | `util-linux-libuuid/2.41.2` | BSD-3-Clause / GPL-2.0-or-later | Transitive override to avoid 2.39.2 mirror 404 in CI |
 
 ---
 
@@ -409,26 +408,29 @@ class MicroserviceTemplate(ConanFile):
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│  Stage 1 — builder  (ubuntu:24.04)                          │
+│  Stage 1 — builder  (ubuntu:26.04)                          │
 │                                                             │
-│  apt-get: cmake ninja-build gcc g++ python3-pip git curl    │
+│  apt-get: cmake ninja-build gcc g++ python3-pip python3-venv git curl pkg-config libssl-dev │
 │  pip: conan==2.*                                            │
 │                                                             │
 │  COPY . /src                                                │
 │  WORKDIR /src                                               │
-│  RUN conan install . --output-folder=build \               │
-│          --build=missing -s build_type=Release              │
-│  RUN cmake --preset release -B build                        │
-│  RUN cmake --build build --target microservice_app -j$(nproc) │
+│  RUN cp profiles/gcc ~/.conan2/profiles/default             │
+│  RUN conan install . --build=missing \                      │
+│          --profile:host=default --profile:build=default \   │
+│          -s:h build_type=Release -s:b build_type=Release    │
+│  RUN cmake --preset release                                 │
+│  RUN cmake --build --preset release --target microservice_app -j$(nproc) │
+│  RUN ctest --test-dir build/Release -VV --progress          │
 └───────────────────────┬─────────────────────────────────────┘
                         │  COPY --from=builder
 ┌───────────────────────▼─────────────────────────────────────┐
-│  Stage 2 — runtime  (ubuntu:24.04)                          │
+│  Stage 2 — runtime  (ubuntu:26.04)                          │
 │                                                             │
 │  apt-get --no-install-recommends:                           │
 │    libstdc++6  libssl3  ca-certificates                     │
 │                                                             │
-│  COPY --from=builder /src/build/microservice_app            │
+│  COPY --from=builder /src/build/Release/src/application/microservice_app │
 │       /usr/local/bin/microservice_app                       │
 │                                                             │
 │  EXPOSE 8080                                                │
@@ -438,9 +440,9 @@ class MicroserviceTemplate(ConanFile):
 ```
 
 **Design decisions:**
-- `ubuntu:24.04` in both stages matches the CI runner OS, eliminating glibc version mismatches (NFR-03).
+- `ubuntu:26.04` in both stages keeps builder/runtime glibc aligned inside the image (NFR-03), while CI remains pinned separately to ubuntu-24.04 for the project toolchain matrix.
 - Dependencies are statically linked where possible (spdlog, prometheus-cpp core, Catch2). If Drogon or opentelemetry-cpp produce `.so` files, they are copied from the builder stage via an explicit `COPY --from=builder` rather than re-installing in runtime, keeping compiler tooling out of the final image (FR-33).
-- The binary is stripped (`cmake --build … -- VERBOSE=1` + `strip`) to reduce image size toward the ≤ 150 MB target (NFR-08).
+- The binary is stripped in the builder stage (`find ... -exec strip`) to reduce image size toward the ≤ 150 MB target (NFR-08).
 
 ---
 
@@ -549,59 +551,50 @@ on:
 ### 9.2 Job Dependency Graph
 
 ```
-  ┌──────────────┐      ┌───────────────┐
-  │  build-gcc   │      │  build-clang  │
-  │  (Release)   │      │  (Release)    │
-  └──────┬───────┘      └───────────────┘
-         │ needs: —              │ needs: —
-         │ upload-artifact@v7    │ (independent)
-         ▼
-  ┌──────────────────────────────────────────────┐
-  │  test-artifact  (upload binary via v7)        │
-  └──────┬───────────────────────────────────────┘
-         │ download-artifact@v8
-  ┌──────┴──────────────────────────────┐
-  │                                     │
-  ▼         ▼           ▼         ▼     ▼
-┌──────┐ ┌──────┐ ┌──────────┐ ┌──────┐│
-│ asan │ │ tsan │ │  ubsan   │ │ msan ││  (each: rebuild with sanitizer preset)
-└──────┘ └──────┘ └──────────┘ └──────┘│
-                                        │
-  ┌─────────────────────────────────────┘
-  │
-  ▼
-┌────────────────────┐
-│     valgrind       │  apt install valgrind; run memcheck on test binary (--error-exitcode=1)
-└──────────┬─────────┘
-           │ needs: build-gcc
-           ▼
-┌────────────────────┐
-│     coverage       │  cmake --preset coverage; cmake --build cov_data
-└──────────┬─────────┘
-           │
-           ▼
+┌──────────────────────────────┐
+│ build.yml                    │
+│ matrix: gcc + clang Release  │
+│ runs tests in both legs      │
+└──────────────────────────────┘
+
+┌──────────────────────────────┐
+│ sanitizers.yml               │
+│ asan / tsan / ubsan          │
+│ (msan intentionally omitted) │
+└──────────────────────────────┘
+
+┌──────────────────────────────┐
+│ valgrind.yml                 │
+│ gcc Debug + memcheck         │
+└──────────────────────────────┘
+
+┌──────────────────────────────┐
+│ coverage.yml                 │
+│ gcc Debug + cov_data target  │
+└──────────────┬───────────────┘
+               │
+               ▼
 ┌──────────────────────────────────────────────┐
-│  zgosalvez/github-actions-report-lcov@v7.2.0  │
-│  min-coverage: 70   artifact: build/cov.info.cleaned │
+│ zgosalvez/github-actions-report-lcov@v7.2.4 │
+│ min-coverage: 70                              │
+│ artifact: build/Coverage/cov.info.cleaned     │
 └──────────────────────────────────────────────┘
 
-* msan: may annotate stdlib limitation per CA-04
+* MSAN is omitted due to uninstrumented system libc++; tracked as known limitation (CA-04).
 ```
 
 ### 9.3 Job Summaries
 
-| Job | Runner | Key steps |
+| Workflow / Job | Runner | Key steps |
 |---|---|---|
-| `build-gcc` | ubuntu-24.04 | Install Conan2 + GCC profile; `conan install`; `cmake --preset release`; `ctest`; `upload-artifact@v7` |
-| `build-clang` | ubuntu-24.04 | Install Conan2 + Clang profile; same build flow; no artifact upload |
-| `asan` | ubuntu-24.04 | `download-artifact@v8`; rebuild with `--preset asan`; run tests; check exit code |
-| `tsan` | ubuntu-24.04 | Rebuild with `--preset tsan`; run tests |
-| `msan` | ubuntu-24.04 | Rebuild with `--preset msan` (requires libc++ with MSAN); annotate if stdlib not instrumented (CA-04) |
-| `ubsan` | ubuntu-24.04 | Rebuild with `--preset ubsan`; run tests |
-| `valgrind` | ubuntu-24.04 | `apt install valgrind`; `download-artifact@v8`; `valgrind --error-exitcode=1 ./microservice_tests` |
-| `coverage` | ubuntu-24.04 | `cmake --preset coverage`; `cmake --build --target cov_data`; publish via report-lcov action |
+| `build.yml` / `build` (matrix gcc, clang) | ubuntu-24.04 | Install Conan2 + profile; `conan install` (Release); `cmake --preset release`; `ctest`; upload GCC test binary artifact |
+| `sanitizers.yml` / `asan` | ubuntu-24.04 | Install Conan2 + clang profile; `conan install` (RelWithDebInfo); `cmake --preset asan`; `ctest` |
+| `sanitizers.yml` / `tsan` | ubuntu-24.04 | Same setup; `cmake --preset tsan`; `ctest` |
+| `sanitizers.yml` / `ubsan` | ubuntu-24.04 | Same setup; `cmake --preset ubsan`; `ctest` |
+| `valgrind.yml` / `valgrind` | ubuntu-24.04 | Install Conan2 + gcc profile; `conan install` (Debug); `cmake --preset debug`; build test target; run `valgrind --error-exitcode=1` |
+| `coverage.yml` / `coverage` | ubuntu-24.04 | Install Conan2 + gcc profile; `conan install` (Debug); `cmake --preset coverage`; build `cov_data`; publish via report-lcov |
 
-> **Note:** Sanitizer jobs re-compile from source rather than downloading the Release binary because instrumentation flags must be present at compile time. Only `valgrind` reuses the Release test binary.
+> **Note:** Sanitizer jobs always rebuild with instrumentation presets; they do not consume build artifacts from `build.yml`.
 
 ---
 
@@ -630,7 +623,7 @@ on:
 | OQ-03 | MSAN requires a memory-instrumented libc++ (CA-04). Confirm whether the CI MSAN job should: (a) use a pre-built instrumented libc++ Docker layer, or (b) build with `-fno-sanitize-memory-use-after-dtor` and annotate known false positives. | FR-40, CA-04 |
 | OQ-04 | No persistent storage in scope (CA-06), so `IReadinessChecker::isReady()` always returns `true` in the baseline. Flag: any future iteration adding database or external service connectivity must extend the readiness check and update FR-06. | FR-06 |
 | OQ-05 | The SRS does not specify a maximum inbound request body size. Drogon defaults to 1 MB. Recommend adding an NFR to make this explicit (security/DoS hardening). | Missing NFR |
-| OQ-06 | `drogon/1.9.6` availability on ConanCenter should be verified at implementation time. If not available, `drogon/1.9.5` or a custom Conan recipe may be required (impacts NFR-07, NFR-10). | NFR-07, NFR-10 |
+| OQ-06 | Project is currently pinned to `drogon/1.9.5`. If upgraded to `1.9.6+`, re-validate ConanCenter availability and transitive dependency compatibility in CI. | NFR-07, NFR-10 |
 
 ---
 
