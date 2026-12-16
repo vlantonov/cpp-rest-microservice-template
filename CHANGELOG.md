@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.6] - 2026-12-16
+
+### Fixed
+
+- **CI — `conan install` fails sourcing transitive `util-linux-libuuid/2.39.2` (`NotFoundException` / 404 on kernel.org)**: `drogon/1.9.5` transitively requires `util-linux-libuuid`, whose conan-center recipe sources `2.39.2` from a single kernel.org URL (`v2.39/util-linux-2.39.2.tar.xz`). kernel.org's mirror prunes older *patch* tarballs once a newer patch in the same minor series ships, so the recipe-default `2.39.2` tarball now 404s and `source()` fails, breaking dependency resolution in both the GitHub Actions and GitLab CI pipelines. Fixed by pinning the transitive dependency to a sourceable version via a commented override in `conanfile.py` `requirements()` — `self.requires("util-linux-libuuid/2.41.2", override=True)`. `2.41.2` is the current conan-center recipe whose tarball is still present on the mirror; libuuid's API/ABI is stable across these versions, so no downstream code or interface changes are required. Verified end to end with `conan install . --build=missing`, which resolves the full graph and builds `util-linux-libuuid/2.41.2` from source.
+
 ## [0.1.5] - 2026-11-11
 
 ### Fixed
@@ -81,7 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/requirements/SRS.md` and `docs/design/DESIGN.md` covering functional requirements, non-functional requirements, architecture, interface definitions, and CMake target layout.
 - `docs/ci-cd/cpp-rest-microservice-template-pipeline.md` CI/CD pipeline reference.
 
-[Unreleased]: https://github.com/vlantonov/cpp-rest-microservice-template/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/vlantonov/cpp-rest-microservice-template/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/vlantonov/cpp-rest-microservice-template/compare/v0.1.5...v0.1.6
+[0.1.5]: https://github.com/vlantonov/cpp-rest-microservice-template/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/vlantonov/cpp-rest-microservice-template/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/vlantonov/cpp-rest-microservice-template/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/vlantonov/cpp-rest-microservice-template/compare/v0.1.1...v0.1.2
