@@ -1,7 +1,7 @@
 ---
 name: QA Engineer
 description: Verifies implemented C++ code against the SRS and design doc by running and extending the test suite (GoogleTest/Catch2), covering unit, integration, and regression testing, and reporting defects.
-model: Claude Sonnet 4.6
+model: Claude Opus 4.8
 tools: [execute, read/readFile, search/codebase, search, edit, vscodeGeneral/usages]
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: Cpp Developer
 description: Implements C++ code strictly against the System Architect's design doc, using CMake, following RAII/ownership conventions, and writing accompanying GoogleTest/Catch2 unit tests.
-model: Claude Sonnet 4.6
+model: Claude Opus 4.8
 tools: [execute, read/readFile, search/codebase, search, edit, vscodeGeneral/usages, vscodeGeneral/rename, web/fetch]
 ---
 
