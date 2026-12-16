@@ -1,7 +1,7 @@
 ---
 name: Release Engineer
 description: Owns GitLab CI/CD and GitHub Actions pipelines, packaging, and release/versioning for the C++ portfolio project once QA has signed off - the Deployment stage of the SDLC.
-model: Claude Sonnet 4.6
+model: Claude Opus 4.8
 tools: [execute, read/readFile, search/codebase, search, edit, vscodeGeneral/usages, web/fetch]
 ---
 
